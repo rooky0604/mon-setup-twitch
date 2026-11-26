@@ -1,0 +1,40 @@
+# A chaque modification : l'empreinte publiee (Mon-Setup-Twitch.ps1.sha256) doit correspondre au script,
+# la version du script doit etre dans le tableau de tracabilite du README, et le script doit rester
+# lisible par Windows PowerShell 5.1 (ASCII seulement, fins de ligne LF, aucune erreur de syntaxe).
+name: Verification du script
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Empreinte SHA-256 identique a celle publiee
+        run: |
+          sha256sum -c Mon-Setup-Twitch.ps1.sha256
+          hash=$(sha256sum Mon-Setup-Twitch.ps1 | cut -d' ' -f1)
+          version=$(sed -n "s/^[$]SetupVersion = '\([^']*\)'.*/\1/p" Mon-Setup-Twitch.ps1)
+          grep -q "| $version | .* | \`$hash\` |" README.md || { echo "Version $version / $hash absente du tableau de tracabilite du README"; exit 1; }
+          echo "### Script verifie" >> "$GITHUB_STEP_SUMMARY"
+          echo "Version : $version" >> "$GITHUB_STEP_SUMMARY"
+          echo "SHA-256 : \`$hash\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Script lisible par Windows PowerShell (ASCII, LF, syntaxe)
+        shell: pwsh
+        run: |
+          $file = Join-Path $PWD 'Mon-Setup-Twitch.ps1'
+          $bytes = [IO.File]::ReadAllBytes($file)
+          if ([Linq.Enumerable]::Any([byte[]]$bytes, [Func[byte,bool]]{ param($b) $b -gt 127 })) { throw 'Caractere non ASCII dans le script (mal lu par Windows PowerShell 5.1).' }
+          if ([Array]::IndexOf($bytes, [byte]13) -ge 0) { throw 'Fin de ligne CRLF : l''empreinte ne correspondrait plus au fichier servi.' }
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$errors)
+          if ($errors.Count) { $errors | ForEach-Object { Write-Error "$($_.Extent.StartLineNumber): $($_.Message)" }; exit 1 }
+          Write-Host 'Script OK'
